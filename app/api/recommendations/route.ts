@@ -270,7 +270,7 @@ Output format (JSON only, no markdown, no explanations):
           'Authorization': `Bearer ${groqApiKey}`
         },
         body: JSON.stringify({
-          model: 'qwen/qwen3-32b',
+          model: 'openai/gpt-oss-20b',
           messages: [
             { 
               role: 'system', 

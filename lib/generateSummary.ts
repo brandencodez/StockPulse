@@ -32,7 +32,7 @@ export async function generateUnifiedSummary(newsData: any) {
 
   // Send prompt to Groq
   const response = await groq.chat.completions.create({
-    model: "qwen/qwen3-32b",
+    model: "openai/gpt-oss-20b",
     messages: [{ role: "user", content: prompt }],
     temperature: 0.4,
     max_tokens: 2048,
