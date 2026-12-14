@@ -313,7 +313,7 @@ export const sendSignUpEmail = inngest.createFunction(
     // Generate personalized intro with Groq
     const introText = await step.run("generate-welcome-intro", async () => {
       const completion = await groq.chat.completions.create({
-        model: "qwen/qwen3-32b",
+        model: "openai/gpt-oss-20b",
         messages: [
           {
             role: "system",
@@ -424,7 +424,7 @@ export const sendDailyNewsSummary = inngest.createFunction(
 
           let htmlSummary = await groq.chat.completions
             .create({
-              model: "qwen/qwen3-32b",
+              model: "openai/gpt-oss-20b",
               messages: [
                 {
                   role: "system",
@@ -449,7 +449,7 @@ export const sendDailyNewsSummary = inngest.createFunction(
               const fallbackPrompt = buildNewsSummaryPrompt(articles, 3, 140);
               const fallbackHtml = await groq.chat.completions
                 .create({
-                  model: "qwen/qwen3-32b",
+                  model: "openai/gpt-oss-20b",
                   messages: [
                     {
                       role: "system",

@@ -13,12 +13,13 @@ type SuggestionCacheEntry = {
 const MIN_SUGGESTIONS = 3;
 const MAX_SUGGESTIONS = 4;
 const SUGGESTION_CACHE_TTL_MS = 120_000;
-const QWEN_RATE_WINDOW_MS = 60_000;
-const QWEN_MAX_CALLS_PER_WINDOW = 54;
+const GROQ_RATE_WINDOW_MS = 60_000;
+const GROQ_MAX_CALLS_PER_WINDOW  = 54;
+const SUGGESTION_MODEL = 'qwen/qwen3.8-27b';
 
-declare global {
+  declare global {
   var __riskSuggestionCache: Map<string, SuggestionCacheEntry> | undefined;
-  var __riskSuggestionQwenCalls: number[] | undefined;
+  var __riskSuggestionGroqCalls: number[] | undefined;
 }
 
 function getSuggestionCache() {
@@ -28,23 +29,23 @@ function getSuggestionCache() {
   return globalThis.__riskSuggestionCache;
 }
 
-function getQwenCallsWindow() {
-  if (!globalThis.__riskSuggestionQwenCalls) {
-    globalThis.__riskSuggestionQwenCalls = [];
+function getGroqCallsWindow() {
+  if (!globalThis.__riskSuggestionGroqCalls) {
+    globalThis.__riskSuggestionGroqCalls = [];
   }
-  return globalThis.__riskSuggestionQwenCalls;
+  return globalThis.__riskSuggestionGroqCalls;
 }
 
-function canCallQwenNow(): boolean {
+function canCallGroqNow(): boolean {
   const now = Date.now();
-  const calls = getQwenCallsWindow();
-  const recentCalls = calls.filter((ts) => now - ts < QWEN_RATE_WINDOW_MS);
-  globalThis.__riskSuggestionQwenCalls = recentCalls;
-  return recentCalls.length < QWEN_MAX_CALLS_PER_WINDOW;
+  const calls = getGroqCallsWindow();
+  const recentCalls = calls.filter((ts) => now - ts < GROQ_RATE_WINDOW_MS);
+  globalThis.__riskSuggestionGroqCalls = recentCalls;
+  return recentCalls.length < GROQ_MAX_CALLS_PER_WINDOW;
 }
 
-function recordQwenCall() {
-  const calls = getQwenCallsWindow();
+function recordGroqCall() {
+  const calls = getGroqCallsWindow();
   calls.push(Date.now());
 }
 
@@ -85,7 +86,7 @@ function parseSuggestions(raw: string): string[] {
 
   const parsed = chunks
     .map((line) => line.replace(/^[\s•●\-–—\d\.)\]]+\s*/, '').trim())
-    .filter((line) => line.length >= 16 && line.length <= 160);
+    .filter((line) => line.length >= 16 && line.length <= 300);
 
   return uniqueItems(parsed).slice(0, MAX_SUGGESTIONS);
 }
@@ -139,6 +140,7 @@ function buildContextualFallbackSuggestions(
 }
 
 function buildCacheKey(
+  model: string,
   userKey: string,
   riskLevel: RiskLevel,
   riskScoreValue: number,
@@ -156,7 +158,7 @@ function buildCacheKey(
     .sort()
     .join('|');
 
-  return `${userKey}:${riskLevel}:${riskScoreValue.toFixed(2)}:${signature}`;
+  return `${model}:${userKey}:${riskLevel}:${riskScoreValue.toFixed(2)}:${signature}`;
 }
 
 // Initialize Groq client — safe even if API key is missing (handled below)
@@ -184,6 +186,7 @@ export async function GET() {
     let suggestions: string[] = [];
     const userKey = watchlist[0]?.userId ? String(watchlist[0].userId) : 'anonymous';
     const cacheKey = buildCacheKey(
+      SUGGESTION_MODEL,
       userKey,
       riskScore.level as RiskLevel,
       riskScore.score,
@@ -211,8 +214,8 @@ export async function GET() {
         throw new Error('GROQ_API_KEY not configured');
       }
 
-      if (!canCallQwenNow()) {
-        throw new Error('Qwen rate guard active');
+      if (!canCallGroqNow()) {
+        throw new Error('Groq rate guard active');
       }
 
       const today = new Date().toLocaleDateString('en-US', {
@@ -241,12 +244,15 @@ Rules:
 `;
 
       // Call Groq 
-      recordQwenCall();
+      recordGroqCall();
       const chatCompletion = await groq.chat.completions.create({
         messages: [{ role: 'user', content: prompt.trim() }],
-        model: 'qwen/qwen3-32b',
+        model: SUGGESTION_MODEL,
         temperature: 0.3,
-        max_tokens: 250,
+        max_tokens: 500,
+        max_completion_tokens: 500,
+        reasoning_effort: "low",
+        include_reasoning: false,
         top_p: 0.9
       });
 
@@ -258,17 +264,23 @@ Rules:
         riskScore.level as RiskLevel
       );
 
-      suggestions = uniqueItems([...aiSuggestions, ...fallbackSuggestions]).slice(0, MAX_SUGGESTIONS);
+    if (aiSuggestions.length >= MIN_SUGGESTIONS) {
+      // Cache only genuine AI-generated suggestions.
+      suggestions = aiSuggestions.slice(0, MAX_SUGGESTIONS);
 
-      if (suggestions.length < MIN_SUGGESTIONS) {
-        suggestions = fallbackSuggestions.slice(0, MIN_SUGGESTIONS);
-      }
+  cache.set(cacheKey, {
+    suggestions,
+    createdAt: Date.now()
+  });
+} else {
+  // Do not cache fallback suggestions.
+  console.warn(
+    `AI returned only ${aiSuggestions.length} valid suggestions. Using fallback.`
+  );
 
-      cache.set(cacheKey, {
-        suggestions,
-        createdAt: Date.now()
-      });
-
+  suggestions = fallbackSuggestions.slice(0, MIN_SUGGESTIONS);
+}
+  
     } catch (groqError) {
       console.warn('Groq suggestion generation failed:', groqError);
       suggestions = buildContextualFallbackSuggestions(
